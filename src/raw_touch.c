@@ -1108,8 +1108,8 @@ static const struct raw_touch_pad_config *const pad_configs[] = {
 static struct raw_touch_pad_data *const pad_data[] = {DT_INST_FOREACH_STATUS_OKAY(RT_DATA_REF)};
 
 /* Runs in the input thread, for an event on a zmk,raw-touch-fingers
- * device. */
-static void raw_touch_fingers_event(struct input_event *evt) {
+ * device. Unused in a build without one. */
+static __maybe_unused void raw_touch_fingers_event(struct input_event *evt) {
     for (size_t i = 0; i < ARRAY_SIZE(pad_configs); i++) {
         for (uint8_t c = 1; c < pad_configs[i]->num_chains; c++) {
             if (pad_configs[i]->chains[c].dev == evt->dev) {
