@@ -31,6 +31,7 @@ LOG_MODULE_DECLARE(zmk_raw_touch, CONFIG_ZMK_RAW_TOUCH_LOG_LEVEL);
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/gatt.h>
+#include <zephyr/bluetooth/l2cap.h>
 
 #include <zmk/ble.h>
 #include <zmk/event_manager.h>
@@ -219,6 +220,47 @@ BT_GATT_SERVICE_DEFINE(
     BT_GATT_CHARACTERISTIC(BT_UUID_HIDS_CTRL_POINT, BT_GATT_CHRC_WRITE_WITHOUT_RESP,
                            BT_GATT_PERM_WRITE, NULL, write_ctrl_point, &ctrl_point));
 
+/* A notification carries its value after a 3-byte ATT header (opcode and
+ * handle), all within one ATT_MTU, and Zephyr refuses to build one that
+ * does not fit. The input report grows with the build's largest
+ * max-contacts (11 bytes for one finger, 31 for five), so the link's ATT
+ * MTU has to as well.
+ *
+ * This build's own limit is the smaller of its L2CAP RX MTU (the ACL RX
+ * buffer less the L2CAP header) and its L2CAP TX MTU: 65 with Zephyr's
+ * defaults for a build with SMP, which every ZMK BLE build has. Checked
+ * here so a configuration that lowers it fails at build time. */
+#define RAW_TOUCH_HOG_NOTIFY_MTU (3 + sizeof(struct zmk_raw_touch_report_body))
+
+BUILD_ASSERT(MIN(BT_L2CAP_RX_MTU, BT_L2CAP_TX_MTU) >= RAW_TOUCH_HOG_NOTIFY_MTU,
+             "The raw touch input report does not fit this build's ATT MTU: raise "
+             "CONFIG_BT_BUF_ACL_RX_SIZE and CONFIG_BT_L2CAP_TX_MTU, or lower max-contacts");
+
+/* The negotiated MTU is the smaller of ours and the host's, and a host that
+ * never runs the MTU exchange leaves it at the protocol's minimum of 23:
+ * room for a 20-byte report, i.e. two contact slots. A report that does
+ * not fit is dropped rather than retried - no retry can make it fit - and
+ * the first such drop at each MTU is logged, since nothing else would show
+ * why a leasing host receives no scans. */
+static uint16_t mtu_warned;
+
+static bool raw_touch_hog_fits_mtu(struct bt_conn *conn) {
+    uint16_t mtu = bt_gatt_get_mtu(conn);
+
+    if (mtu >= RAW_TOUCH_HOG_NOTIFY_MTU) {
+        return true;
+    }
+
+    if (mtu != mtu_warned) {
+        mtu_warned = mtu;
+        LOG_WRN("Raw touch reports need an ATT MTU of %d, the link has %d: no reports are sent "
+                "to this host. Lower max-contacts to 2 for hosts that keep the minimum MTU.",
+                (int)RAW_TOUCH_HOG_NOTIFY_MTU, mtu);
+    }
+
+    return false;
+}
+
 /* Index of the input report's *characteristic declaration* attribute, which
  * is what bt_gatt_notify_cb() wants (it walks forward to the value handle
  * itself). Discovered at boot rather than hand-counted, because the
@@ -350,6 +392,11 @@ static void raw_touch_hog_drain(struct k_work *work) {
          * silence watchdog closes. */
         if (in_hand.binding != active_profile) {
             raw_touch_hog_drop_in_hand("another profile is active");
+            continue;
+        }
+
+        if (!raw_touch_hog_fits_mtu(conn)) {
+            have_in_hand = false;
             continue;
         }
 

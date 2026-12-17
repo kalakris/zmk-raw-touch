@@ -59,7 +59,7 @@ config ZMK_RAW_TOUCH_USB_QUEUE_SIZE
       fresh one behind it.
 
       When the queue is full the oldest MOTION frame is evicted; release
-      frames (touched = 0) are never evicted, because losing one leaves the
+      frames (all-up scans, contacts = 0) are never evicted, because losing one leaves the
       host holding a finger-down until its silence watchdog fires. If no
       entry can be evicted, the incoming frame is dropped - even a release
       - and the log warns that the queue is full of undelivered release
@@ -102,7 +102,7 @@ config ZMK_RAW_TOUCH_BLE_QUEUE_SIZE
       one behind it.
 
       When the queue is full the oldest MOTION frame is evicted; release
-      frames (touched = 0) are never evicted and are retried on a transient
+      frames (all-up scans, contacts = 0) are never evicted and are retried on a transient
       notify error. If no entry can be evicted, the incoming frame is
       dropped - even a release, which leaves the host holding a
       finger-down until its silence watchdog fires - and the log warns

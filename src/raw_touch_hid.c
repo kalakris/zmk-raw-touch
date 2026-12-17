@@ -6,7 +6,7 @@
  * The module's private HID report descriptor and report state.
  *
  * The descriptor is a single top-level vendor-defined application collection
- * carrying one Input report (a touch frame) and one Feature report (pad
+ * carrying one Input report (a touch scan) and one Feature report (pad
  * capabilities), both on ZMK_RAW_TOUCH_REPORT_ID. It is served verbatim on
  * our own USB HID interface (src/raw_touch_usb_hid.c) and our own
  * HID-over-GATT report map characteristic (src/raw_touch_hog.c); ZMK's own
@@ -47,8 +47,19 @@ LOG_MODULE_DECLARE(zmk_raw_touch, CONFIG_ZMK_RAW_TOUCH_LOG_LEVEL);
 #define RAW_TOUCH_HID_USAGE_INPUT 0x02
 #define RAW_TOUCH_HID_USAGE_FEATURE 0x03
 
-BUILD_ASSERT(sizeof(struct zmk_raw_touch_report_body) == 11,
-             "Raw touch input report body must stay 11 bytes; the host parses it by offset");
+/* The input body is a 6-byte header plus one 5-byte contact slot per
+ * contact the build reports: 11 bytes for one-finger pads, 31 for five. */
+BUILD_ASSERT(sizeof(struct zmk_raw_touch_contact) == 5,
+             "Raw touch contact slot must stay 5 bytes; the host parses it by offset");
+BUILD_ASSERT(offsetof(struct zmk_raw_touch_report_body, slots) == ZMK_RAW_TOUCH_REPORT_HEADER_LEN,
+             "Raw touch contact slots must start at body offset 6");
+BUILD_ASSERT(sizeof(struct zmk_raw_touch_report_body) ==
+                 ZMK_RAW_TOUCH_REPORT_HEADER_LEN + 5 * ZMK_RAW_TOUCH_REPORT_SLOTS,
+             "Raw touch input report body must stay 6 + 5 * slots bytes; "
+             "the host parses it by offset");
+/* The contacts mask has a bit per slot. */
+BUILD_ASSERT(ZMK_RAW_TOUCH_REPORT_SLOTS >= 1 && ZMK_RAW_TOUCH_REPORT_SLOTS <= 8,
+             "Raw touch contact slots must fit the 8-bit contacts mask");
 BUILD_ASSERT(sizeof(struct zmk_raw_touch_feature_pad_slot) == 8,
              "Raw touch feature pad slot must stay 8 bytes; the host parses it by offset");
 /* The feature body is a 16-byte header plus one 8-byte slot per pad, so
@@ -102,42 +113,33 @@ BUILD_ASSERT(RAW_TOUCH_DESC_X_MAX > 0 && RAW_TOUCH_DESC_X_MAX <= 0x7FFF,
 BUILD_ASSERT(RAW_TOUCH_DESC_Y_MAX > 0 && RAW_TOUCH_DESC_Y_MAX <= 0x7FFF,
              "raw touch pad y-max must fit a 16-bit signed HID logical maximum");
 
+/* One contact slot: x (16-bit, 0..x-max), y (16-bit, 0..y-max), strength
+ * (8-bit, 0..255). */
+#define RAW_TOUCH_DESC_SLOT                                                                        \
+    HID_USAGE(RAW_TOUCH_HID_USAGE_INPUT),                                                          \
+        HID_LOGICAL_MAX16((RAW_TOUCH_DESC_X_MAX & 0xFF), ((RAW_TOUCH_DESC_X_MAX >> 8) & 0xFF)),    \
+        HID_REPORT_SIZE(0x10), HID_REPORT_COUNT(0x01), HID_INPUT(RAW_TOUCH_HID_DATA_VAR_ABS),      \
+        HID_USAGE(RAW_TOUCH_HID_USAGE_INPUT),                                                      \
+        HID_LOGICAL_MAX16((RAW_TOUCH_DESC_Y_MAX & 0xFF), ((RAW_TOUCH_DESC_Y_MAX >> 8) & 0xFF)),    \
+        HID_REPORT_SIZE(0x10), HID_REPORT_COUNT(0x01), HID_INPUT(RAW_TOUCH_HID_DATA_VAR_ABS),      \
+        HID_USAGE(RAW_TOUCH_HID_USAGE_INPUT), HID_LOGICAL_MAX16(0xFF, 0x00),                       \
+        HID_REPORT_SIZE(0x08), HID_REPORT_COUNT(0x01), HID_INPUT(RAW_TOUCH_HID_DATA_VAR_ABS)
+
 const uint8_t zmk_raw_touch_report_desc[] = {
     HID_USAGE_PAGE16((ZMK_RAW_TOUCH_USAGE_PAGE & 0xFF), ((ZMK_RAW_TOUCH_USAGE_PAGE >> 8) & 0xFF)),
     HID_USAGE(ZMK_RAW_TOUCH_USAGE),
     HID_COLLECTION(HID_COLLECTION_APPLICATION),
     HID_REPORT_ID(ZMK_RAW_TOUCH_REPORT_ID),
 
-    /* Input: one touch frame, 11 bytes, split into per-field items so each
-     * carries its real logical range.
-     * pad_id, contact_id, x (u16 LE), y (u16 LE), z, flags, seq,
-     * timestamp (u16 LE). Logical Minimum is a global item, so the 0 set
-     * here holds for every field below. */
+    /* Input: one scan, 6 + 5 * K bytes for K contact slots, split into
+     * per-field items so each carries its real logical range:
+     * pad_id, flags, seq, timestamp (u16 LE), contacts, then K slots of
+     * x (u16 LE), y (u16 LE), strength. Logical Minimum is a global item,
+     * so the 0 set here holds for every field below. */
 
-    /* pad_id, contact_id: 8-bit, 0..255. */
+    /* pad_id, flags, seq: 8-bit, 0..255. */
     HID_USAGE(RAW_TOUCH_HID_USAGE_INPUT),
     HID_LOGICAL_MIN8(0x00),
-    HID_LOGICAL_MAX16(0xFF, 0x00),
-    HID_REPORT_SIZE(0x08),
-    HID_REPORT_COUNT(0x02),
-    HID_INPUT(RAW_TOUCH_HID_DATA_VAR_ABS),
-
-    /* x: 16-bit, 0..x-max. */
-    HID_USAGE(RAW_TOUCH_HID_USAGE_INPUT),
-    HID_LOGICAL_MAX16((RAW_TOUCH_DESC_X_MAX & 0xFF), ((RAW_TOUCH_DESC_X_MAX >> 8) & 0xFF)),
-    HID_REPORT_SIZE(0x10),
-    HID_REPORT_COUNT(0x01),
-    HID_INPUT(RAW_TOUCH_HID_DATA_VAR_ABS),
-
-    /* y: 16-bit, 0..y-max. */
-    HID_USAGE(RAW_TOUCH_HID_USAGE_INPUT),
-    HID_LOGICAL_MAX16((RAW_TOUCH_DESC_Y_MAX & 0xFF), ((RAW_TOUCH_DESC_Y_MAX >> 8) & 0xFF)),
-    HID_REPORT_SIZE(0x10),
-    HID_REPORT_COUNT(0x01),
-    HID_INPUT(RAW_TOUCH_HID_DATA_VAR_ABS),
-
-    /* z, flags, seq: 8-bit, 0..255. */
-    HID_USAGE(RAW_TOUCH_HID_USAGE_INPUT),
     HID_LOGICAL_MAX16(0xFF, 0x00),
     HID_REPORT_SIZE(0x08),
     HID_REPORT_COUNT(0x03),
@@ -149,6 +151,30 @@ const uint8_t zmk_raw_touch_report_desc[] = {
     HID_REPORT_SIZE(0x10),
     HID_REPORT_COUNT(0x01),
     HID_INPUT(RAW_TOUCH_HID_DATA_VAR_ABS),
+
+    /* contacts: 8-bit mask. */
+    HID_USAGE(RAW_TOUCH_HID_USAGE_INPUT),
+    HID_LOGICAL_MAX16(0xFF, 0x00),
+    HID_REPORT_SIZE(0x08),
+    HID_REPORT_COUNT(0x01),
+    HID_INPUT(RAW_TOUCH_HID_DATA_VAR_ABS),
+
+    /* The contact slots. K comes from the devicetree, so the slots are
+     * spelled out up to the binding's maximum of 5 and compiled in as far
+     * as this build needs. */
+    RAW_TOUCH_DESC_SLOT,
+#if ZMK_RAW_TOUCH_MAX_CONTACTS >= 2
+    RAW_TOUCH_DESC_SLOT,
+#endif
+#if ZMK_RAW_TOUCH_MAX_CONTACTS >= 3
+    RAW_TOUCH_DESC_SLOT,
+#endif
+#if ZMK_RAW_TOUCH_MAX_CONTACTS >= 4
+    RAW_TOUCH_DESC_SLOT,
+#endif
+#if ZMK_RAW_TOUCH_MAX_CONTACTS >= 5
+    RAW_TOUCH_DESC_SLOT,
+#endif
 
     /* Feature: self-describing pad capabilities, uniform 8-bit fields
      * (its u16 members are protocol-level structure the host parses by
@@ -172,7 +198,7 @@ const uint8_t zmk_raw_touch_report_desc[] = {
 
 const size_t zmk_raw_touch_report_desc_size = sizeof(zmk_raw_touch_report_desc);
 
-/* All zero until the first frame. */
+/* All zero until the first scan. */
 static struct zmk_raw_touch_report last_report = {.report_id = ZMK_RAW_TOUCH_REPORT_ID};
 
 void zmk_raw_touch_hid_set_last_report(const struct zmk_raw_touch_report_body *body) {
@@ -184,8 +210,8 @@ struct zmk_raw_touch_report *zmk_raw_touch_hid_get_last_report(void) { return &l
 /* One pad node's feature slot, at the index ZMK_RAW_TOUCH_FEATURE_SLOT()
  * gives its pad-id.
  *
- * max_contacts = 1: the module streams a single contact per pad
- * (contact_id 0); a Pinnacle reports one finger anyway. The version is the
+ * max_contacts is the node's own: how many contact slots of a report this
+ * pad can fill (1 on a Pinnacle). The version is the
  * OWNING half's: this build for a local pad, and 0 (unknown) for a relayed
  * one until its half announces its own over the split link, which
  * src/raw_touch.c then writes into the slot. */
@@ -200,7 +226,7 @@ struct zmk_raw_touch_report *zmk_raw_touch_hid_get_last_report(void) { return &l
                             : 0),                                                                  \
         .x_max = sys_cpu_to_le16(DT_PROP(node_id, x_max)),                                         \
         .y_max = sys_cpu_to_le16(DT_PROP(node_id, y_max)),                                         \
-        .max_contacts = 1,                                                                         \
+        .max_contacts = DT_PROP(node_id, max_contacts),                                            \
         .module_version =                                                                          \
             ZMK_RAW_TOUCH_PAD_IS_RELAYED(node_id) ? 0 : ZMK_RAW_TOUCH_MODULE_VERSION_PACKED,       \
     },

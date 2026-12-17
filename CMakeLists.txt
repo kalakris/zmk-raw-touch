@@ -8,6 +8,12 @@
 # <zmk/keymap.h> or <drivers/input_processor.h>. Compiling into `app` is
 # the same approach cirque-input-module uses for its ZMK-aware source.
 
+# <zmk/raw_touch/contact.h> is for trackpad drivers, which are built into
+# Zephyr libraries rather than `app`, and may sit on a split peripheral that
+# builds none of the module. So the include directory is exported to every
+# target, whatever is enabled; it adds no code.
+zephyr_include_directories(include)
+
 if(CONFIG_ZMK_RAW_TOUCH OR CONFIG_ZMK_INPUT_PROCESSOR_RAW_TOUCH_SCROLL OR CONFIG_ZMK_INPUT_PROCESSOR_RAW_TOUCH_IDLE_FILTER OR CONFIG_ZMK_INPUT_PROCESSOR_RAW_TOUCH_SPLIT_STAMP)
   target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 

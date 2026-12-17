@@ -1,0 +1,41 @@
+# Copyright (c) 2026 Mrinal Kalakrishnan
+# SPDX-License-Identifier: MIT
+
+description: |
+  A finger count of a multi-contact raw touch pad, as an input device of
+  its own. Declare it as a child node of a zmk,raw-touch-pad node whose
+  max-contacts is at least `fingers`:
+
+    raw_touch_pad: raw_touch_pad {
+        compatible = "zmk,raw-touch-pad";
+        device = <&trackpad>;
+        pad-id = <0>;
+        max-contacts = <5>;
+
+        pad_two: two-fingers {
+            compatible = "zmk,raw-touch-fingers";
+            fingers = <2>;
+        };
+    };
+
+  While `fingers` contacts are down (or more, up to the next child), the
+  module sends the touch's motion and taps on this device instead of the
+  pad's own, so a zmk,input-listener whose `device` is this node decides
+  what they do. Its chain may carry the scroll marker
+  (zmk,input-processor-raw-touch-scroll): that finger count is then
+  gesture context, which the host takes over while it holds the lease.
+
+  The listener also sees one INPUT_ABS_X, INPUT_ABS_Y, INPUT_ABS_Z group
+  per scan: a virtual finger at the fingers' mean motion, which the module
+  sends through the chain to learn its context. Processors that act only
+  on relative events and buttons ignore it.
+
+compatible: "zmk,raw-touch-fingers"
+
+properties:
+  fingers:
+    type: int
+    required: true
+    description: |
+      The finger count this device stands for, 2 to the parent's
+      max-contacts. Unique among the pad's children.

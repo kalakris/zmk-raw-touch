@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: MIT
  *
- * Wire format for raw touch frames (protocol v4).
+ * Wire format for raw touch scans (protocol 5).
  *
  * docs/protocol.md is the normative description of this
  * layout; the structs here are its C spelling and must match it byte for
@@ -30,47 +30,83 @@
 #define ZMK_RAW_TOUCH_USAGE 0x01
 #define ZMK_RAW_TOUCH_REPORT_ID 0x04
 
-/* Input report: one 11-byte frame, emitted per pad sample while touched
- * and a host lease is held (~100 Hz), plus exactly one release frame
- * (touched = 0, z = 0) on lift-off. */
+/* The most contacts any pad in this build reports: the largest
+ * `max-contacts` among the zmk,raw-touch-pad nodes, 1 with none. Each input
+ * report carries this many contact slots, so a one-finger build sends the
+ * same 11-byte body as protocol 4 and a five-finger build 31 bytes.
+ *
+ * A preprocessor expression (usable in #if, which the report descriptor in
+ * src/raw_touch_hid.c needs): bit c of the mask is set when some pad has
+ * max-contacts c, and the highest set bit wins. Inside another
+ * DT_FOREACH_STATUS_OKAY() expansion use ZMK_RAW_TOUCH_REPORT_SLOTS
+ * instead, for the reason given at ZMK_RAW_TOUCH_PADS_PRESENT. */
+#define ZMK_RAW_TOUCH_CONTACTS_MAX 5
+#define ZMK_RAW_TOUCH_MC_BIT_(node_id) | (1 << DT_PROP(node_id, max_contacts))
+#define ZMK_RAW_TOUCH_MC_MASK_ (0 DT_FOREACH_STATUS_OKAY(zmk_raw_touch_pad, ZMK_RAW_TOUCH_MC_BIT_))
+#define ZMK_RAW_TOUCH_MAX_CONTACTS                                                                 \
+    ((ZMK_RAW_TOUCH_MC_MASK_ & (1 << 5))   ? 5                                                     \
+     : (ZMK_RAW_TOUCH_MC_MASK_ & (1 << 4)) ? 4                                                     \
+     : (ZMK_RAW_TOUCH_MC_MASK_ & (1 << 3)) ? 3                                                     \
+     : (ZMK_RAW_TOUCH_MC_MASK_ & (1 << 2)) ? 2                                                     \
+                                           : 1)
+enum {
+    ZMK_RAW_TOUCH_REPORT_SLOTS = ZMK_RAW_TOUCH_MAX_CONTACTS,
+};
 
-/* Touched. Clear marks a RELEASE frame - the one emitted at lift-off, and
- * the single synthetic one emitted when a host lease lapses mid-touch.
- * Release frames are the frames whose delivery matters, and both
- * transports protect them on the way out (src/raw_touch_txq.h explains how
- * and why). Motion frames may be dropped under pressure; `seq` exposes
- * that. */
-#define ZMK_RAW_TOUCH_FLAGS_TOUCHED BIT(0)
+/* Input report: one scan of one pad, i.e. every contact on it at one
+ * sample time, emitted per pad sample while a host lease is held (~100 Hz
+ * per pad), plus exactly one all-up scan (contacts == 0) when the last
+ * finger lifts.
+ *
+ * The all-up scan - the one at lift-off, and the single synthetic one
+ * emitted when a host lease lapses mid-touch - is the report whose
+ * delivery matters, and both transports protect it on the way out
+ * (src/raw_touch_txq.h explains how and why). Every other scan, including
+ * one in which only some of the fingers lifted, may be dropped under
+ * pressure: the next scan carries the complete state again, and `seq`
+ * exposes the gap. */
+
+/* Bit 0 is reserved (protocol 4's `touched`; the contacts mask says who is
+ * down) and sent as zero. */
 #define ZMK_RAW_TOUCH_FLAGS_SCROLL_MODE BIT(1)
-/* Lease held: set iff the endpoint this frame is being sent to held a
- * live host lease when the frame was sampled, i.e. the scroll-context
- * wheel fallback is suppressed for it. Since frames are only emitted
- * while a lease is held, this is implied-set on ordinary frames; the one
- * frame carrying it clear is the single synthetic release emitted when a
- * lease lapses mid-touch. Hosts synthesize scroll only when this and
- * SCROLL_MODE are both set, making wheel and synthesized scroll mutually
+/* Lease held: set iff the endpoint this scan is being sent to held a live
+ * host lease when the scan was sampled, i.e. the gesture-context fallback
+ * motion is suppressed for it. Since scans are only emitted while a lease
+ * is held, this is implied-set on ordinary scans; the one scan carrying it
+ * clear is the single synthetic all-up scan emitted when a lease lapses
+ * mid-touch. Hosts act on gesture context only when this and SCROLL_MODE
+ * are both set, making firmware fallback and host gestures mutually
  * exclusive by construction (see zmk/raw_touch/lease.h). */
 #define ZMK_RAW_TOUCH_FLAGS_LEASE_HELD BIT(2)
-/* Relayed: the frame's pad is on a split peripheral, so its samples reached
+/* Relayed: the scan's pad is on a split peripheral, so its samples reached
  * the central through a zmk,input-split relay. Clear for a pad on the half
- * that talks to the host, and on every frame of a non-split keyboard. */
+ * that talks to the host, and on every scan of a non-split keyboard. */
 #define ZMK_RAW_TOUCH_FLAGS_RELAYED BIT(3)
 /* Relay wireless: only with RELAYED. Set when the split transport that
- * delivered the frame's samples to the central was the Bluetooth one,
+ * delivered the scan's samples to the central was the Bluetooth one,
  * clear when it was the wired one. */
 #define ZMK_RAW_TOUCH_FLAGS_RELAY_WIRELESS BIT(4)
 /* Bits 5-7 are reserved and sent as zero. */
 
+/* One contact slot. Slot i describes contact i; it is all zero unless bit
+ * i of the report's `contacts` mask is set. */
+struct zmk_raw_touch_contact {
+    uint16_t x;       /* little-endian, raw pad counts */
+    uint16_t y;       /* little-endian, raw pad counts */
+    uint8_t strength; /* touch strength, 0-255; not a calibrated force */
+} __packed;
+
 struct zmk_raw_touch_report_body {
     uint8_t pad_id;
-    uint8_t contact_id; /* 0 on single-touch pads */
-    uint16_t x;         /* little-endian, raw pad counts */
-    uint16_t y;         /* little-endian, raw pad counts */
-    uint8_t z;          /* touch strength */
     uint8_t flags;      /* ZMK_RAW_TOUCH_FLAGS_* */
     uint8_t seq;        /* per-pad counter, +1 per emitted report, wraps */
     uint16_t timestamp; /* little-endian, 100 us units, wraps at 6.5536 s */
+    uint8_t contacts;   /* bit i set = contact i is down; 0 = all up */
+    struct zmk_raw_touch_contact slots[ZMK_RAW_TOUCH_REPORT_SLOTS];
 } __packed;
+
+/* The body's fixed part, ahead of the slots. */
+#define ZMK_RAW_TOUCH_REPORT_HEADER_LEN 6
 
 struct zmk_raw_touch_report {
     uint8_t report_id;
@@ -91,7 +127,7 @@ struct zmk_raw_touch_report {
  * squatted vendor pair. Validation means all three of: the magic below,
  * protocol_version, and a body length of the 16 + 8 * N shape. */
 
-#define ZMK_RAW_TOUCH_PROTOCOL_VERSION 4
+#define ZMK_RAW_TOUCH_PROTOCOL_VERSION 5
 
 /* Identification magic: the ASCII bytes "RAWT", at a fixed offset in the
  * feature report body. This is what makes an unrelated device on the
@@ -158,7 +194,8 @@ struct zmk_raw_touch_report {
  * which changes the HID report descriptor - and macOS caches the HOGP
  * report map at pairing time. Adding or removing a pad therefore needs a
  * forget + re-pair on the host (see the README's Troubleshooting; the
- * failure is deceptively partial - USB fine, BLE frames unparseable). */
+ * failure is deceptively partial - USB fine, BLE frames unparseable).
+ * Changing the largest max-contacts does the same to the input report. */
 #define ZMK_RAW_TOUCH_FEATURE_PAD_SLOTS MAX(DT_NUM_INST_STATUS_OKAY(zmk_raw_touch_pad), 1)
 
 /* The feature report's pads_present mask, from the devicetree: bit N set
@@ -192,7 +229,7 @@ struct zmk_raw_touch_feature_pad_slot {
     uint8_t orientation;  /* ZMK_RAW_TOUCH_ORIENT_* | ZMK_RAW_TOUCH_PAD_* flags */
     uint16_t x_max;       /* little-endian */
     uint16_t y_max;       /* little-endian */
-    uint8_t max_contacts; /* 1 on a Pinnacle */
+    uint8_t max_contacts; /* the pad node's max-contacts; 1 on a Pinnacle */
     /* Packed module version (zmk/raw_touch/version.h) of the half that
      * OWNS this pad - this one for a local pad, the peripheral's own for a
      * relayed pad, which announces it over the split link (0 until it

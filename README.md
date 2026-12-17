@@ -312,6 +312,129 @@ stopped a coasting scroll does not click; see [Taps](docs/taps.md).
 RawTouch's per-pad **Scroll axes** setting can limit RawTouch-mode
 scrolling to one axis. It does not change the Standard-mode wheel chain.
 
+## Multi-finger pads
+
+A pad whose sensor tracks several fingers, with a driver that reports
+them as described in [Driver requirements](#driver-requirements), can
+give each finger count its own listener. The pad's own device carries one
+finger. Each `zmk,raw-touch-fingers` child of the pad node is an input
+device for a larger count; a count without a child uses the nearest lower
+one. This example points with one finger, scrolls with two (a two-finger
+tap right-clicks), and leaves three or more to RawTouch:
+
+<!-- example: examples/multi-finger/multi-finger.overlay -->
+```dts
+#include <input/processors.dtsi>
+#include <raw_touch/processors.dtsi>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <dt-bindings/zmk/input_transform.h>
+
+/ {
+    raw_touch_pad: raw_touch_pad {
+        compatible = "zmk,raw-touch-pad";
+        device = <&trackpad>;
+        pad-id = <0>;
+        max-contacts = <5>;
+        tap-click;
+        /* Two- and three-finger touches are gesture context below; keep
+         * their taps. */
+        tap-click-while-scrolling;
+
+        pad_two: two-fingers {
+            compatible = "zmk,raw-touch-fingers";
+            fingers = <2>;
+        };
+
+        pad_three: three-fingers {
+            compatible = "zmk,raw-touch-fingers";
+            fingers = <3>;
+        };
+    };
+
+    input_processors {
+        zip_tap_to_right_click: zip_tap_to_right_click {
+            compatible = "zmk,input-processor-code-mapper";
+            #input-processor-cells = <0>;
+            type = <INPUT_EV_KEY>;
+            map = <INPUT_BTN_0 INPUT_BTN_1>;
+        };
+
+        zip_raw_touch_idle_filter_two: zip_raw_touch_idle_filter_two {
+            compatible = "zmk,input-processor-raw-touch-idle-filter";
+            #input-processor-cells = <0>;
+        };
+
+        zip_raw_touch_idle_filter_three: zip_raw_touch_idle_filter_three {
+            compatible = "zmk,input-processor-raw-touch-idle-filter";
+            #input-processor-cells = <0>;
+        };
+    };
+
+    /* One finger: pointer, and taps left-click. */
+    trackpad_listener: trackpad_listener {
+        compatible = "zmk,input-listener";
+        device = <&trackpad>;
+        input-processors = <&zip_xy_scaler 1 4>,
+                           <&zip_raw_touch_idle_filter>;
+    };
+
+    /* Two fingers: scrolling, and taps right-click. */
+    pad_two_listener: pad_two_listener {
+        compatible = "zmk,input-listener";
+        device = <&pad_two>;
+        input-processors = <&zip_raw_touch_scroll>,
+                           <&zip_xy_to_scroll_mapper>,
+                           <&zip_scroll_transform INPUT_TRANSFORM_Y_INVERT>,
+                           <&zip_scroll_scaler 1 32>,
+                           <&zip_tap_to_right_click>,
+                           <&zip_raw_touch_idle_filter_two>;
+    };
+
+    /* Three fingers or more: the host's gestures. */
+    pad_three_listener: pad_three_listener {
+        compatible = "zmk,input-listener";
+        device = <&pad_three>;
+        input-processors = <&zip_raw_touch_scroll>,
+                           <&zip_raw_touch_idle_filter_three>;
+    };
+};
+```
+
+How it behaves:
+
+- **The fingers down now choose the listener.** A finger landing hands
+  the motion to the larger count at once. A finger lifting ends that
+  count's gesture, and the fingers left on the pad move nothing for
+  `settle-ms` (50 ms by default) before they act as the smaller count, so
+  two fingers lifting a moment apart do not nudge the pointer.
+- **Motion is the mean of the fingers' movement,** so a finger landing or
+  lifting makes no jump, and the same chain shapes work for one finger
+  and several.
+- **A tap is the whole touch:** short and still, however many fingers. It
+  goes to the listener of the largest count the touch reached, and that
+  listener decides what it does. Counts whose listener has the marker are
+  gesture context, so their taps need `tap-click-while-scrolling`, and in
+  RawTouch mode RawTouch confirms them ([Taps](docs/taps.md)).
+- **The marker works per count as it does per layer.** While RawTouch holds
+  the lease, the firmware sends no motion for a count whose listener has
+  the marker. In Standard mode, the processors after the marker run: the
+  two-finger wheel here. The three-finger listener has nothing after the
+  marker, so in Standard mode three fingers move the pointer as one would;
+  add a processor that drops their motion if that is not wanted.
+- **Each listener sees one absolute sample per scan** that the module
+  sends through it to learn whether the marker is there. Processors that
+  act on relative motion and buttons ignore it. Give each listener its own
+  idle filter.
+
+Two settings follow from the larger report. Over USB, set
+`CONFIG_HID_INTERRUPT_EP_MPS=32` in the central's `.conf`: a report with
+two or more contact slots no longer fits the default 16-byte packet, and
+the build fails until it is set. Over Bluetooth, a report with more than
+two slots needs the host to negotiate an ATT MTU above the minimum of 23;
+macOS does, and the module logs a warning when a host does not. Changing
+the largest `max-contacts` changes the report map, so Bluetooth hosts
+need a [fresh pairing](#troubleshooting).
+
 ## Split keyboards
 
 The central half sends reports to the computer. A pad on the peripheral
@@ -835,13 +958,31 @@ instance mapping it to `&none`: the module's taps arrive as that button.
 
 ## Driver requirements
 
-The module works with any driver that produces this input:
+The module works with any driver that produces one of these two kinds of
+input. A single-contact driver sends:
 
 - `INPUT_ABS_X`, `INPUT_ABS_Y` and `INPUT_ABS_Z` events, with the sync
   flag on the final Z event.
 - Samples while a finger stays down, including while it is still.
 - A release sample with X, Y and Z all zero. The module detects lift-off
   this way; a driver that reports contact differently needs adapting.
+
+A driver that tracks several fingers instead reports a **scan** per
+sample, every finger down at that moment, by calling
+`zmk_raw_touch_report_scan()` from
+[`<zmk/raw_touch/contact.h>`](include/zmk/raw_touch/contact.h):
+
+- Each finger with an id from 0 to 7 that stays the same while the finger
+  stays down, its coordinates (0 to 32767) and a strength from 0 to 255.
+- Scans while fingers stay down, including while they are still, and one
+  scan with no fingers when the last one lifts.
+- None of the driver's own pointer, wheel, button or gesture events for
+  the pad: the module produces them, and the lease could not suppress the
+  driver's.
+
+The module adds its include directory to every target, so a driver built
+outside ZMK's `app` can include the header. Both kinds of driver send:
+
 - Untransformed coordinates. Declare the mounting on the pad node.
 
 Property names vary between drivers. Keep your board's bus and GPIO
@@ -867,7 +1008,14 @@ definitions.
 | `tap-click` | absent | Firmware tap-to-click. |
 | `tap-click-while-scrolling` | absent | Also report taps for touches used for scrolling (dedicated scrolling pads); held for host confirmation in RawTouch mode. Without `tap-click`, the build fails. |
 | `tap-max-ms` | `180` | Longest touch counted as a tap; at most 5000. |
-| `tap-max-movement` | `30` | Farthest a tap may move from touch-down on either raw axis, in counts; at most 32767. |
+| `tap-max-movement` | `30` | Farthest a tap's fingers may move from where they landed on either raw axis, in counts; at most 32767. |
+| `max-contacts` | `1` | Most fingers the driver reports at once, 1 to 5. The largest value among the pads sets the input report's length. See [Multi-finger pads](#multi-finger-pads). |
+| `settle-ms` | `50` | After a finger lifts while others stay down, how long the rest produce no motion; 0 to 1000. Provisional default. |
+
+A pad node may contain `zmk,raw-touch-fingers` child nodes, each with a
+`fingers` count from 2 to the pad's `max-contacts`, unique within the pad
+([binding](dts/bindings/input/zmk,raw-touch-fingers.yaml)). Each is an
+input device for a listener's `device`.
 
 Geometry defaults describe a Cirque Pinnacle; override them for other
 hardware. Values outside these ranges fail the build. Samples carry raw
@@ -898,6 +1046,11 @@ Names below drop the `CONFIG_` prefix used in a `.conf` file.
 | `ZMK_RAW_TOUCH_BLE_QUEUE_SIZE` | `8` | Buffered Bluetooth samples; 2 to 255. |
 | `ZMK_RAW_TOUCH_LOG_LEVEL_*` | inherited | Module log level. |
 
+A pad with `max-contacts` above 1 also needs Zephyr's
+`HID_INTERRUPT_EP_MPS=32` for the USB transport; it sets the packet size
+of every HID interface, ZMK's included, so the module does not change it
+by itself.
+
 The marker, idle-filter and stamp processors turn on by themselves when
 their nodes are used. Queue sizes count samples across all pads. Larger
 queues absorb bursts but hold older input longer. Turning off only
@@ -921,10 +1074,10 @@ relaying its pad.
 
 Not yet tested: other keyboards and trackpads, upstream ZMK `v0.3`,
 battery life, and deep sleep and wake. ZMK `main` (Zephyr 4.1) and
-`USB_DEVICE_STACK_NEXT` need a port. Each pad reports one finger:
-Pinnacle pads detect a single contact. Multi-touch pads such as the
-Azoteq TPS43 are in scope but would need firmware and host work, and
-possibly protocol extensions.
+`USB_DEVICE_STACK_NEXT` need a port. Pinnacle pads detect a single
+contact. Multi-finger pads have no tested driver or hardware yet: the
+module's scan path compiles in CI, and the TPS43 work that drives it is
+under way outside this repository.
 
 Test reports are welcome: open an
 [issue](https://github.com/kalakris/zmk-raw-touch/issues) with your
@@ -941,7 +1094,7 @@ pre-release suffix and is the highest version so far.
 the number: the firmware reports it to the host, and CI rejects a `v*` tag
 that disagrees with it.
 
-The protocol version (4) is the only compatibility contract with a host;
+The protocol version (5) is the only compatibility contract with a host;
 the module version is diagnostic. RawTouch's
 [compatibility table](https://github.com/kalakris/rawtouch#firmware-compatibility)
 lists which app versions speak which protocol.

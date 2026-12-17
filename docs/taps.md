@@ -26,6 +26,13 @@ down. The module emits `INPUT_BTN_0` into the pad's listener chain, so a
 button, such as a `zip_button_behaviors` instance mapping it to `&none`,
 swallows the tap. Taps behave the same in Standard and RawTouch modes.
 
+On a [multi-finger pad](../README.md#multi-finger-pads) a touch runs from
+the first finger landing to the last one lifting and is one tap however
+many fingers it had: it must end within `tap-max-ms`, and no finger may
+move more than `tap-max-movement` from where it landed. The tap goes to
+the listener of the largest finger count the touch reached, so two
+fingers that land and lift a moment apart are a two-finger tap.
+
 ## Taps and scrolling
 
 The module knows whether a touch was handled by a chain marked with

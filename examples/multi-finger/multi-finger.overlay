@@ -1,0 +1,74 @@
+#include <input/processors.dtsi>
+#include <raw_touch/processors.dtsi>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <dt-bindings/zmk/input_transform.h>
+
+/ {
+    raw_touch_pad: raw_touch_pad {
+        compatible = "zmk,raw-touch-pad";
+        device = <&trackpad>;
+        pad-id = <0>;
+        max-contacts = <5>;
+        tap-click;
+        /* Two- and three-finger touches are gesture context below; keep
+         * their taps. */
+        tap-click-while-scrolling;
+
+        pad_two: two-fingers {
+            compatible = "zmk,raw-touch-fingers";
+            fingers = <2>;
+        };
+
+        pad_three: three-fingers {
+            compatible = "zmk,raw-touch-fingers";
+            fingers = <3>;
+        };
+    };
+
+    input_processors {
+        zip_tap_to_right_click: zip_tap_to_right_click {
+            compatible = "zmk,input-processor-code-mapper";
+            #input-processor-cells = <0>;
+            type = <INPUT_EV_KEY>;
+            map = <INPUT_BTN_0 INPUT_BTN_1>;
+        };
+
+        zip_raw_touch_idle_filter_two: zip_raw_touch_idle_filter_two {
+            compatible = "zmk,input-processor-raw-touch-idle-filter";
+            #input-processor-cells = <0>;
+        };
+
+        zip_raw_touch_idle_filter_three: zip_raw_touch_idle_filter_three {
+            compatible = "zmk,input-processor-raw-touch-idle-filter";
+            #input-processor-cells = <0>;
+        };
+    };
+
+    /* One finger: pointer, and taps left-click. */
+    trackpad_listener: trackpad_listener {
+        compatible = "zmk,input-listener";
+        device = <&trackpad>;
+        input-processors = <&zip_xy_scaler 1 4>,
+                           <&zip_raw_touch_idle_filter>;
+    };
+
+    /* Two fingers: scrolling, and taps right-click. */
+    pad_two_listener: pad_two_listener {
+        compatible = "zmk,input-listener";
+        device = <&pad_two>;
+        input-processors = <&zip_raw_touch_scroll>,
+                           <&zip_xy_to_scroll_mapper>,
+                           <&zip_scroll_transform INPUT_TRANSFORM_Y_INVERT>,
+                           <&zip_scroll_scaler 1 32>,
+                           <&zip_tap_to_right_click>,
+                           <&zip_raw_touch_idle_filter_two>;
+    };
+
+    /* Three fingers or more: the host's gestures. */
+    pad_three_listener: pad_three_listener {
+        compatible = "zmk,input-listener";
+        device = <&pad_three>;
+        input-processors = <&zip_raw_touch_scroll>,
+                           <&zip_raw_touch_idle_filter_three>;
+    };
+};

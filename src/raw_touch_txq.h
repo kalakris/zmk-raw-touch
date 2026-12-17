@@ -10,14 +10,17 @@
  * because nothing outside the two transports may depend on it.
  *
  * A hand-rolled ring under a spinlock rather than a K_MSGQ, because
- * RELEASE frames (ZMK_RAW_TOUCH_FLAGS_TOUCHED clear: the lift-off frame,
- * and the synthetic one emitted when a lease lapses mid-touch) need
- * guarantees a msgq cannot express. The producer never re-sends a frame,
- * and losing a release leaves the host holding a phantom finger-down
- * until its own ~150 ms silence watchdog fires, which costs the gesture
- * its lift-off momentum and can join a quick re-touch onto it. This is the
- * one place those guarantees are stated; the transports and headers point
- * here.
+ * RELEASE frames (all-up scans, contacts == 0: the one at lift-off, and
+ * the synthetic one emitted when a lease lapses mid-touch) need guarantees
+ * a msgq cannot express. The producer never re-sends a frame, and losing a
+ * release leaves the host holding phantom fingers until its own ~150 ms
+ * silence watchdog fires, which costs the gesture its lift-off momentum
+ * and can join a quick re-touch onto it. This is the one place those
+ * guarantees are stated; the transports and headers point here.
+ *
+ * Every other frame is a motion frame, including a scan in which only some
+ * of the fingers lifted: the scan after it restates every contact, so
+ * dropping it loses nothing that the next frame does not carry.
  *
  *  1. Never evicted. A msgq that is full can only be made room in by
  *     dropping its head, which is whatever frame happens to be oldest -
@@ -104,7 +107,7 @@ enum rt_txq_put_result {
 };
 
 static inline bool rt_txq_is_release(const struct zmk_raw_touch_report_body *frame) {
-    return (frame->flags & ZMK_RAW_TOUCH_FLAGS_TOUCHED) == 0;
+    return frame->contacts == 0;
 }
 
 /* Ring slot holding the frame `offset` places behind the head. Callers

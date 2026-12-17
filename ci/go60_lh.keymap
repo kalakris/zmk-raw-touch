@@ -10,6 +10,9 @@
  *   examples/trackpad/dedicated-scroll.overlay ... as a dedicated scroll pad
  *   examples/split/central.overlay             the relayed pad (pad-id 1)
  *
+ * or, in the multi-finger build, examples/multi-finger/multi-finger.overlay
+ * in place of the first two.
+ *
  * The examples are written against the README's generic labels. The
  * #defines below map those onto the Go60's board nodes before each
  * include, so the files compile unchanged. (Keymaps go through the C
@@ -24,8 +27,17 @@
  * into so the pad does not get two. */
 #define trackpad glidepoint
 #define trackpad_listener cirque_lh_listener
+
+#ifdef RAW_TOUCH_CI_MULTI_FINGER
+/* The multi-finger build (ci/build.yaml) registers the local pad as a
+ * five-contact pad instead. The Go60's Cirque only ever reports one
+ * contact; this build checks that the multi-finger configuration and the
+ * module's scan path compile, with a relayed pad beside it. */
+#include "examples/multi-finger/multi-finger.overlay"
+#else
 #include "examples/trackpad/raw-touch.overlay"
 #include "examples/trackpad/dedicated-scroll.overlay"
+#endif
 
 /* The README's relay is the Go60's `cirque_split`, and the board's
  * listener on it stands in for `remote_trackpad_listener`. */

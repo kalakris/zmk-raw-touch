@@ -44,13 +44,17 @@ BUILD_ASSERT(CONFIG_USB_HID_DEVICE_COUNT >= 2,
              "CONFIG_ZMK_RAW_TOUCH_USB needs a second USB HID interface. "
              "Set CONFIG_USB_HID_DEVICE_COUNT=2 (or more) in your .conf.");
 
-/* The full v4 input report (report ID + 11-byte body = 12 bytes) still fits
- * one interrupt IN packet at the default CONFIG_HID_INTERRUPT_EP_MPS of 16,
- * so a frame never straddles a USB (micro)frame boundary. Keep it that way:
- * a multi-packet report would also change the in_ready/hid_sem pacing
- * assumptions below. */
+/* The whole input report (report ID + 6 + 5 * K body bytes) must fit one
+ * interrupt IN packet, so a scan never straddles a USB (micro)frame
+ * boundary; a multi-packet report would also change the in_ready/hid_sem
+ * pacing assumptions below. A one-finger build is 12 bytes and fits the
+ * default CONFIG_HID_INTERRUPT_EP_MPS of 16; two fingers need 17 and five
+ * need 32. The symbol is Zephyr's and sizes every HID interface's endpoint,
+ * ZMK's own included, so the module does not raise it behind the
+ * application's back: a multi-finger build sets it in its .conf. */
 BUILD_ASSERT(sizeof(struct zmk_raw_touch_report) <= CONFIG_HID_INTERRUPT_EP_MPS,
-             "Raw touch input report no longer fits a single interrupt IN packet");
+             "The raw touch input report no longer fits one USB interrupt packet: "
+             "set CONFIG_HID_INTERRUPT_EP_MPS=32 for pads with max-contacts above 1");
 
 /* HID_0 is ZMK's keyboard/consumer/mouse interface; ours is the next one. */
 #define ZMK_RAW_TOUCH_USB_HID_DEV "HID_1"

@@ -31,6 +31,7 @@
 
 LOG_MODULE_DECLARE(zmk_raw_touch, CONFIG_ZMK_RAW_TOUCH_LOG_LEVEL);
 
+#include <zmk/raw_touch/contact.h>
 #include <zmk/raw_touch/split_stamp.h>
 
 /* A gap this long in a pad's frames means the next one opens a new touch.
@@ -79,11 +80,13 @@ static int rtss_handle_event(const struct device *dev, struct input_event *event
     ARG_UNUSED(param2);
     ARG_UNUSED(state);
 
-    /* Only an absolute frame's sync gets a stamp. A sync on anything else
-     * (there is none from an absolute-mode pad, but a chain is user
-     * wiring) would leave a stamp pending on the central with no frame to
-     * bind it to. */
-    if (!event->sync || event->type != INPUT_EV_ABS) {
+    /* Only a sample's sync gets a stamp: an absolute frame's, or a
+     * contact driver's scan's (zmk/raw_touch/contact.h), whose sync is on
+     * its last event. A sync on anything else (there is none from a
+     * supported driver, but a chain is user wiring) would leave a stamp
+     * pending on the central with no sample to bind it to. */
+    if (!event->sync ||
+        (event->type != INPUT_EV_ABS && event->type != ZMK_RAW_TOUCH_CONTACT_TYPE)) {
         return ZMK_INPUT_PROC_CONTINUE;
     }
 

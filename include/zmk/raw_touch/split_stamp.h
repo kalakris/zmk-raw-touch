@@ -21,7 +21,10 @@
  * timestamp's units. Nothing in ZMK core acts on the type (the central's
  * input listener dispatches only REL/ABS/KEY), and every processor in this
  * module passes it through; the pad's frame handler latches it and uses
- * it in place of its own clock for the frame that closes next.
+ * it in place of its own clock for the frame that closes next. A contact
+ * driver's scan (zmk/raw_touch/contact.h) is a frame here too: its sync is
+ * on its last event, and the stamp arrives ahead of that event without
+ * counting as one of the scan's.
  *
  * The stamp is in the PERIPHERAL's clock domain - the halves' clocks are
  * not synchronised. That matches what the wire protocol already asks of

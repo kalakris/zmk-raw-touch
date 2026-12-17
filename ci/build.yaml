@@ -17,11 +17,16 @@
 #       -DZMK_EXTRA_MODULES=$PWD \
 #       -DDTS_EXTRA_CPPFLAGS=-I$PWD
 #
-# The last four rows build the central with one host transport, then one
+# The next four rows build the central with one host transport, then one
 # split transport, turned off, so the code each one's absence compiles in
 # is built too (the Go60 has both split transports: wired over the cable,
 # Bluetooth without it). Their artifact names keep their UF2s apart from
 # the full build's.
+#
+# The last row builds the central with the multi-finger example in place
+# of the local-pad ones (RAW_TOUCH_CI_MULTI_FINGER in ci/go60_lh.keymap):
+# five contact slots per report, which needs the larger USB packet size.
+# The quotes keep the shell from splitting the CMake list at its ';'.
 include:
   - board: go60_lh
     cmake-args: -DDTS_EXTRA_CPPFLAGS=-I${GITHUB_WORKSPACE}
@@ -39,3 +44,6 @@ include:
   - board: go60_lh
     cmake-args: -DDTS_EXTRA_CPPFLAGS=-I${GITHUB_WORKSPACE} -DCONFIG_ZMK_SPLIT_WIRED=n
     artifact-name: go60_lh-wireless-split-only-zmk
+  - board: go60_lh
+    cmake-args: -DDTS_EXTRA_CPPFLAGS="-I${GITHUB_WORKSPACE};-DRAW_TOUCH_CI_MULTI_FINGER" -DCONFIG_HID_INTERRUPT_EP_MPS=32
+    artifact-name: go60_lh-multi-finger-zmk
