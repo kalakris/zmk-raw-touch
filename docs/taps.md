@@ -51,7 +51,7 @@ In Standard mode, a tap is emitted at lift-off. In RawTouch mode, a
 short touch on a scrolling pad may only have stopped the host's coasting
 scroll, and the firmware cannot tell that from a tap. So for a pad with
 `tap-click-while-scrolling`, while a host holds the lease, the firmware
-holds a qualifying tap for up to 250 ms and emits it only when the host
+holds a qualifying tap for up to 400 ms and emits it only when the host
 confirms it; an unconfirmed tap is never emitted. Confirming is
 therefore required of any host that holds the lease on a keyboard with
 such a pad.

@@ -410,7 +410,7 @@ How it behaves:
 - **The fingers down now choose the listener.** A finger landing hands
   the motion to the larger count at once. A finger lifting ends that
   count's gesture, and the fingers left on the pad move nothing for
-  `settle-ms` (50 ms by default) before they act as the smaller count, so
+  `settle-ms` (100 ms by default) before they act as the smaller count, so
   two fingers lifting a moment apart do not nudge the pointer.
 - **Motion is the mean of the fingers' movement,** so a finger landing or
   lifting makes no jump, and the same chain shapes work for one finger
@@ -1024,7 +1024,7 @@ definitions.
 | `tap-max-ms` | `180` | Longest touch counted as a tap; at most 5000. |
 | `tap-max-movement` | `30` | Farthest a tap's fingers may move from where they landed on either raw axis, in counts; at most 32767. |
 | `max-contacts` | `1` | Most fingers the driver reports at once, 1 to 5. The largest value among the pads sets the input report's length. See [Multi-finger pads](#multi-finger-pads). |
-| `settle-ms` | `50` | After a finger lifts while others stay down, how long the rest produce no motion; 0 to 1000. Provisional default. |
+| `settle-ms` | `100` | After a finger lifts while others stay down, how long the rest produce no motion; 0 to 1000. The default covers 95% of recorded two-finger lift gaps on a TPS43. |
 
 A pad node may contain `zmk,raw-touch-fingers` child nodes, each with a
 `fingers` count from 2 to the pad's `max-contacts`, unique within the pad

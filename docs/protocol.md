@@ -320,7 +320,7 @@ Check `capabilities` bit 1 before writing. A pad whose slot has byte +1
 bit 3 set (`tap-click` with `tap-click-while-scrolling`) does not emit a
 gesture-context tap by itself while a lease is held: when the last finger
 of a touch that qualified as a tap by the firmware's own thresholds
-lifts, it parks the tap for 250 ms, and a tap nobody confirms is never
+lifts, it parks the tap for 400 ms, and a tap nobody confirms is never
 emitted. A touch is one tap however many fingers it had; it is in
 gesture context when the reports of its largest finger count were, and
 the firmware sends the tap to that finger count's processor chain. **A host
@@ -340,8 +340,12 @@ command. Otherwise the firmware honors the command only from the
 endpoint that holds the lease, and ignores it without error from any
 other endpoint. From the leasing endpoint it is also ignored without
 error when nothing is parked or the window has passed, so a host may
-confirm liberally; a `pad_id` the keyboard does not have is rejected.
-The host should confirm exactly the gesture-context touches that were not
+confirm liberally. The 400 ms window is measured from the firmware's
+all-up report and leaves room for a host to hold a confirmation briefly,
+for example up to 200 ms while it waits to see whether a second tap
+follows, plus the Bluetooth delivery of the report and the command. A new
+touch on the pad drops a parked tap at once. A `pad_id` the keyboard
+does not have is rejected. The host should confirm exactly the gesture-context touches that were not
 catching a coasting momentum tail; the firmware's own `tap-max-ms` and
 `tap-max-movement` still apply, so a confirmation can never produce a
 tap the firmware's own detector would not have. The emitted tap enters
