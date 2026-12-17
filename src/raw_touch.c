@@ -233,9 +233,13 @@ struct raw_touch_pad_data {
         uint8_t count;
         uint8_t peak;
         uint8_t chain;
-        /* Until this sample time, nothing moves: a finger lifted while
-         * others stayed down. */
-        uint16_t quiet_until;
+        /* A finger lifted while others stayed down, at lift_ts: nothing
+         * moves until settle-ms has passed. A latch rather than a deadline
+         * compared on every scan, because sample times are 16-bit and
+         * wrap: a deadline would read as pending again 3.3 s into a long
+         * touch. */
+        bool settling;
+        uint16_t lift_ts;
         /* The last scan, for per-finger movement. */
         struct raw_touch_point prev[RT_CONTACTS_MAX];
         uint8_t prev_mask;
@@ -733,7 +737,7 @@ static void raw_touch_touch_begin(const struct raw_touch_pad_config *cfg,
     data->touch.count = 0;
     data->touch.peak = 0;
     data->touch.chain = 0;
-    data->touch.quiet_until = ts;
+    data->touch.settling = false;
     data->touch.prev_mask = 0;
     data->touch.down_ts = ts;
     data->touch.candidate = cfg->tap_click;
@@ -808,7 +812,16 @@ static void raw_touch_scan_arrived(const struct raw_touch_pad_config *cfg,
 
     if (n < data->touch.count) {
         /* A finger lifted. */
-        data->touch.quiet_until = (uint16_t)(ts + cfg->settle_ms * RT_TIMESTAMP_PER_MS);
+        data->touch.settling = true;
+        data->touch.lift_ts = ts;
+    }
+
+    /* Settled once settle-ms has passed. The touch reports every few ms, so
+     * the latch clears on the first scan past it (settle-ms is bounded well
+     * below the timestamps' wrap by a BUILD_ASSERT). */
+    if (data->touch.settling &&
+        (uint16_t)(ts - data->touch.lift_ts) >= cfg->settle_ms * RT_TIMESTAMP_PER_MS) {
+        data->touch.settling = false;
     }
 
     /* Motion is the mean of the movement of the fingers present in this
@@ -864,7 +877,7 @@ static void raw_touch_scan_arrived(const struct raw_touch_pad_config *cfg,
 
     memcpy(scan.at, data->in.at, sizeof(scan.at));
 
-    if ((int16_t)(ts - data->touch.quiet_until) >= 0) {
+    if (!data->touch.settling) {
         raw_touch_orient(cfg, mx, my, &scan.dx, &scan.dy);
     }
 

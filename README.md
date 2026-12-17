@@ -39,7 +39,9 @@ does not patch ZMK.
   `v0.1.0`. It replaces the Pinnacle driver your tree uses now. Another
   driver works if it meets the [driver requirements](#driver-requirements).
 - `CONFIG_ZMK_POINTING=y`.
-- For RawTouch mode: a Mac with macOS 13 or later and RawTouch 0.1.
+- For RawTouch mode: a Mac with macOS 13 or later and a RawTouch version
+  that speaks protocol 5 ([compatibility table](https://github.com/kalakris/rawtouch#firmware-compatibility));
+  RawTouch 0.1 speaks protocol 4.
 
 On a MoErgo Go60, use the ready-made
 [Go60 configuration](https://github.com/kalakris/go60-rawtouch-config)
@@ -1060,8 +1062,10 @@ Bluetooth HID service.
 
 ## Compatibility
 
-Tested on a MoErgo Go60 with two Cirque Pinnacle pads, with RawTouch on
-macOS 26 over USB and Bluetooth, with the halves wired and wireless.
+Release 0.1.0 (protocol 4) was tested on a MoErgo Go60 with two Cirque
+Pinnacle pads, with RawTouch on macOS 26 over USB and Bluetooth, with the
+halves wired and wireless. Protocol 5 and the multi-finger chains are
+built in CI but not yet run on hardware.
 
 | Component | Tested revision |
 |---|---|
