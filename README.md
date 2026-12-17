@@ -1021,7 +1021,7 @@ definitions.
 | `x-invert` / `y-invert` | absent | Invert that pointer axis after the swap, and tell the host. |
 | `tap-click` | absent | Firmware tap-to-click. |
 | `tap-click-while-scrolling` | absent | Also report taps for touches used for scrolling (dedicated scrolling pads); held for host confirmation in RawTouch mode. Without `tap-click`, the build fails. |
-| `tap-max-ms` | `180` | Longest touch counted as a tap; at most 5000. |
+| `tap-max-ms` | `180` | Longest touch counted as a tap; at most 3000. |
 | `tap-max-movement` | `30` | Farthest a tap's fingers may move from where they landed on either raw axis, in counts; at most 32767. |
 | `max-contacts` | `1` | Most fingers the driver reports at once, 1 to 5. The largest value among the pads sets the input report's length. See [Multi-finger pads](#multi-finger-pads). |
 | `settle-ms` | `100` | After a finger lifts while others stay down, how long the rest produce no motion; 0 to 1000. The default covers 95% of recorded two-finger lift gaps on a TPS43. |
@@ -1058,6 +1058,7 @@ Names below drop the `CONFIG_` prefix used in a `.conf` file.
 | `ZMK_RAW_TOUCH_BLE` | `y` on the central with Bluetooth | Raw reports over the second Bluetooth HID service. |
 | `ZMK_RAW_TOUCH_USB_QUEUE_SIZE` | `4` | Buffered USB samples; 2 to 255. |
 | `ZMK_RAW_TOUCH_BLE_QUEUE_SIZE` | `8` | Buffered Bluetooth samples; 2 to 255. |
+| `ZMK_RAW_TOUCH_STALE_SCAN_MS` | `200` | A multi-contact scan arriving this long after the previous one ends that touch (no tap, no motion) and starts a new one; 50 to 60000. |
 | `ZMK_RAW_TOUCH_LOG_LEVEL_*` | inherited | Module log level. |
 
 A pad with `max-contacts` above 1 also needs Zephyr's

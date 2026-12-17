@@ -110,6 +110,19 @@ config ZMK_RAW_TOUCH_BLE_QUEUE_SIZE
       queue makes that more likely. Raise this if you see that warning: it
       means more pads than the queue can hold.
 
+config ZMK_RAW_TOUCH_STALE_SCAN_MS
+    int "Silence after which a multi-contact scan starts a new touch (ms)"
+    default 200
+    range 50 60000
+    help
+      A scan from a multi-contact driver that arrives longer than this
+      after the previous one ends the touch in progress (no tap, no
+      motion) and lands as a new touch, so positions from before the
+      silence never turn into a pointer jump. A touched pad reports every
+      few tens of ms at most, so only a driver that went silent (a failed
+      bus, suspend, a lost lift) trips it. Single-contact drivers are not
+      affected.
+
 endif # ZMK_RAW_TOUCH
 
 config ZMK_INPUT_PROCESSOR_RAW_TOUCH_SCROLL

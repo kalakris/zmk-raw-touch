@@ -256,6 +256,10 @@ struct raw_touch_pad_data {
          * whether the touch can still be a tap, and which chains were in
          * gesture context (bit c = chain c). */
         uint16_t down_ts;
+        /* When the last scan arrived, on the uptime clock, and its sample
+         * time (see raw_touch_end_stale_touch()). */
+        uint32_t last_ms;
+        uint16_t last_ts;
         struct raw_touch_point down[RT_CONTACTS_MAX];
         bool candidate;
         uint8_t marked_chains;
@@ -285,11 +289,14 @@ struct raw_touch_pad_data {
     } stream;
 
     struct {
-        /* k_uptime_get_32() deadline until which a parked tap accepts a
-         * confirmation; 0 = none. Set on the input thread and taken by
-         * zmk_raw_touch_tap_confirm() on the transport's thread, which
-         * then emits it on parked_chain (written before the deadline). */
-        atomic_t parked_until;
+        /* The parked tap: the k_uptime_get_32() deadline until which it
+         * accepts a confirmation (0 = none) and the chain it goes to. Set
+         * on the input thread and taken by zmk_raw_touch_tap_confirm() on
+         * the transport's thread, always together under park_lock, so a
+         * confirmation can never pair one tap's deadline with another's
+         * chain. */
+        struct k_spinlock park_lock;
+        uint32_t parked_until;
         uint8_t parked_chain;
         /* 1 + the chain of an INPUT_BTN_0 release the input queue had no
          * room for; retried by the pad's next input callback. Set from
@@ -360,6 +367,19 @@ static uint16_t raw_touch_timestamp(void) { return (uint16_t)zmk_raw_touch_split
 
 /* Timestamp units per millisecond. */
 #define RT_TIMESTAMP_PER_MS 10
+
+/* Sample time from @p since to @p now, for comparing with a limit. The
+ * timestamps are 16-bit and wrap every 6.5 s, so the difference is taken as
+ * signed: a sample a little EARLIER than @p since - a relayed pad whose
+ * stamp was lost and whose samples arrive bunched - reads as zero rather
+ * than as ~6.5 s. That bounds the limits it is compared with to 3.2 s
+ * (BUILD_ASSERTs on tap-max-ms and settle-ms); a touch reports every few
+ * ms, so a limit is crossed long before the difference turns negative. */
+static uint16_t raw_touch_elapsed(uint16_t now, uint16_t since) {
+    int16_t d = (int16_t)(now - since);
+
+    return d > 0 ? (uint16_t)d : 0;
+}
 
 /* Take the peripheral stamp for the sample being processed, if one arrived.
  * Every sample takes it, before anything can return early: left pending,
@@ -612,9 +632,11 @@ static void raw_touch_finish(const struct raw_touch_pad_config *cfg,
     if (tap == RT_TAP_PARK) {
         /* Before the all-up report goes out, so the tap is already parked
          * by the time the host can confirm it. */
+        k_spinlock_key_t key = k_spin_lock(&data->tap.park_lock);
+
+        data->tap.parked_until = k_uptime_get_32() + ZMK_RAW_TOUCH_TAP_CONFIRM_WINDOW_MS;
         data->tap.parked_chain = tap_chain;
-        atomic_set(&data->tap.parked_until,
-                   (atomic_val_t)(k_uptime_get_32() + ZMK_RAW_TOUCH_TAP_CONFIRM_WINDOW_MS));
+        k_spin_unlock(&data->tap.park_lock, key);
     }
 
     raw_touch_stream_emit(cfg, data, ep, lease_held, scan, context);
@@ -687,7 +709,10 @@ static int raw_touch_forward(const struct raw_touch_pad_config *cfg,
  *
  * The last-shown context also stands in where a scan's own group cannot
  * tell: the all-up scan of a contact driver is a single event, and a
- * group the input queue refused never comes back. */
+ * group the input queue refused never comes back. Before a child chain
+ * has ever shown its context, that stand-in is "no context", so a scan
+ * finished early then can emit its fallback motion once while a lease is
+ * held. */
 static void raw_touch_deliver(const struct raw_touch_pad_config *cfg,
                               struct raw_touch_pad_data *data, const struct raw_touch_scan *scan,
                               bool ctx_known, bool ctx) {
@@ -752,20 +777,18 @@ static void raw_touch_touch_begin(const struct raw_touch_pad_config *cfg,
     data->touch.candidate = cfg->tap_click;
     data->touch.marked_chains = 0;
     /* A new touch supersedes a parked tap the host never confirmed. */
-    atomic_clear(&data->tap.parked_until);
+    k_spinlock_key_t key = k_spin_lock(&data->tap.park_lock);
+
+    data->tap.parked_until = 0;
+    k_spin_unlock(&data->tap.park_lock, key);
 }
 
 /* Tap candidacy through this scan: the touch's duration, and how far each
- * contact has strayed from where it landed.
- *
- * The timestamps are 16-bit and wrap every 6.5 s, which the unsigned
- * difference absorbs for any shorter touch. Longer touches are safe too: a
- * touched pad reports every few ms, so the candidacy ends on the first scan
- * past tap-max-ms (bounded well below the wrap by a BUILD_ASSERT), long
- * before the difference can wrap back into range. */
+ * contact has strayed from where it landed. Once a touch outlasts
+ * tap-max-ms it stays out, whatever later timestamps read. */
 static void raw_touch_tap_track(const struct raw_touch_pad_config *cfg,
                                 struct raw_touch_pad_data *data, uint8_t mask, uint16_t ts) {
-    if ((uint16_t)(ts - data->touch.down_ts) > cfg->tap_max_ms * RT_TIMESTAMP_PER_MS) {
+    if (raw_touch_elapsed(ts, data->touch.down_ts) > cfg->tap_max_ms * RT_TIMESTAMP_PER_MS) {
         data->touch.candidate = false;
     }
 
@@ -819,6 +842,9 @@ static void raw_touch_scan_arrived(const struct raw_touch_pad_config *cfg,
         raw_touch_touch_begin(cfg, data, ts);
     }
 
+    data->touch.last_ms = k_uptime_get_32();
+    data->touch.last_ts = ts;
+
     if (n < data->touch.count) {
         /* A finger lifted. */
         data->touch.settling = true;
@@ -829,7 +855,7 @@ static void raw_touch_scan_arrived(const struct raw_touch_pad_config *cfg,
      * the latch clears on the first scan past it (settle-ms is bounded well
      * below the timestamps' wrap by a BUILD_ASSERT). */
     if (data->touch.settling &&
-        (uint16_t)(ts - data->touch.lift_ts) >= cfg->settle_ms * RT_TIMESTAMP_PER_MS) {
+        raw_touch_elapsed(ts, data->touch.lift_ts) >= cfg->settle_ms * RT_TIMESTAMP_PER_MS) {
         data->touch.settling = false;
     }
 
@@ -907,6 +933,36 @@ static void raw_touch_scan_arrived(const struct raw_touch_pad_config *cfg,
     raw_touch_deliver(cfg, data, &scan, ctx_known, ctx);
 }
 
+/* A contact driver's scan arriving long after the one before it - longer
+ * than CONFIG_ZMK_RAW_TOUCH_STALE_SCAN_MS - cannot continue that touch: the
+ * driver went silent (a failed bus, suspend, a lost all-up scan), and
+ * measuring motion against positions from before the silence could jump
+ * the pointer by up to the whole pad. So the stale touch ends first, as an
+ * all-up scan at its last sample time would end it but with no tap, and
+ * the new scan lands as a fresh touch. Measured on the uptime clock at
+ * arrival, which unlike the 16-bit sample time cannot wrap within any
+ * silence that matters. */
+static void raw_touch_end_stale_touch(const struct raw_touch_pad_config *cfg,
+                                      struct raw_touch_pad_data *data) {
+    if (!data->touch.active ||
+        k_uptime_get_32() - data->touch.last_ms <= CONFIG_ZMK_RAW_TOUCH_STALE_SCAN_MS) {
+        return;
+    }
+
+    LOG_DBG("Raw touch pad %d: scans resumed after a silence; ending the touch", cfg->pad_id);
+
+    struct raw_touch_scan scan = {
+        .chain = data->touch.chain,
+        .mask = 0,
+        .ts = data->touch.last_ts,
+    };
+
+    data->touch.candidate = false;
+    data->touch.count = 0;
+    data->touch.prev_mask = 0;
+    raw_touch_deliver(cfg, data, &scan, false, false);
+}
+
 /* An event of a contact driver's scan (zmk/raw_touch/contact.h). A scan
  * ends after as many contact events as its begin event announced - not on
  * the sync flag, which the idle filter clears when the listener's callback
@@ -945,6 +1001,7 @@ static void raw_touch_contact_event(const struct raw_touch_pad_config *cfg,
         bool known = raw_touch_group_close(data, 0, &ctx);
 
         data->in.receiving = false;
+        raw_touch_end_stale_touch(cfg, data);
         raw_touch_scan_arrived(cfg, data, data->in.mask, known, ctx);
     }
 }
@@ -1081,8 +1138,8 @@ static void raw_touch_chain_event(const struct raw_touch_pad_config *cfg,
 #define RT_INST(n)                                                                                 \
     BUILD_ASSERT(DT_INST_PROP(n, pad_id) >= 0 && DT_INST_PROP(n, pad_id) < 8,                      \
                  "raw touch pad-id must be between 0 and 7");                                      \
-    BUILD_ASSERT(DT_INST_PROP(n, tap_max_ms) >= 0 && DT_INST_PROP(n, tap_max_ms) <= 5000,          \
-                 "raw touch tap-max-ms must be between 0 and 5000");                               \
+    BUILD_ASSERT(DT_INST_PROP(n, tap_max_ms) >= 0 && DT_INST_PROP(n, tap_max_ms) <= 3000,          \
+                 "raw touch tap-max-ms must be between 0 and 3000");                               \
     BUILD_ASSERT(DT_INST_PROP(n, tap_max_movement) >= 0 &&                                         \
                      DT_INST_PROP(n, tap_max_movement) <= 0x7FFF,                                  \
                  "raw touch tap-max-movement must be between 0 and 32767");                        \
@@ -1198,11 +1255,16 @@ int zmk_raw_touch_tap_confirm(uint8_t pad_id) {
         }
 
         /* Taken, not read, so a parked tap is emitted at most once. */
-        uint32_t until = (uint32_t)atomic_clear(&data->tap.parked_until);
+        k_spinlock_key_t key = k_spin_lock(&data->tap.park_lock);
+        uint32_t until = data->tap.parked_until;
+        uint8_t chain = data->tap.parked_chain;
+
+        data->tap.parked_until = 0;
+        k_spin_unlock(&data->tap.park_lock, key);
 
         if (until != 0 && (int32_t)(until - k_uptime_get_32()) >= 0) {
             LOG_DBG("Raw touch pad %d tap confirmed by the host", pad_id);
-            raw_touch_emit_tap(cfg, data, data->tap.parked_chain);
+            raw_touch_emit_tap(cfg, data, chain);
         } else {
             LOG_DBG("Raw touch pad %d tap confirm with nothing parked", pad_id);
         }
