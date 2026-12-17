@@ -338,8 +338,8 @@ tap right-clicks), and leaves three or more to RawTouch:
         pad-id = <0>;
         max-contacts = <5>;
         tap-click;
-        /* Two- and three-finger touches are gesture context below; keep
-         * their taps. */
+        /* Two-finger touches are gesture context below; keep their
+         * taps. */
         tap-click-while-scrolling;
 
         pad_two: two-fingers {
@@ -392,11 +392,14 @@ tap right-clicks), and leaves three or more to RawTouch:
                            <&zip_raw_touch_idle_filter_two>;
     };
 
-    /* Three fingers or more: the host's gestures. */
+    /* Three fingers or more: the host's gestures, and nothing without
+     * one. */
     pad_three_listener: pad_three_listener {
         compatible = "zmk,input-listener";
         device = <&pad_three>;
         input-processors = <&zip_raw_touch_scroll>,
+                           <&zip_xy_scaler 0 1>,
+                           <&zip_button_behaviors>,
                            <&zip_raw_touch_idle_filter_three>;
     };
 };
@@ -420,9 +423,14 @@ How it behaves:
 - **The marker works per count as it does per layer.** While RawTouch holds
   the lease, the firmware sends no motion for a count whose listener has
   the marker. In Standard mode, the processors after the marker run: the
-  two-finger wheel here. The three-finger listener has nothing after the
-  marker, so in Standard mode three fingers move the pointer as one would;
-  add a processor that drops their motion if that is not wanted.
+  two-finger wheel here.
+- **A count with no fallback needs one that does nothing.** Without the
+  host the module still sends that count's motion and taps to its
+  listener, and a listener with only the marker would move the pointer
+  and click. So the three-finger chain scales the motion to zero
+  (`&zip_xy_scaler 0 1`, which the idle filter then drops) and binds the
+  tap to `&none` (`&zip_button_behaviors`): three fingers do nothing in
+  Standard mode and are RawTouch's alone while it holds the lease.
 - **Each listener sees one absolute sample per scan** that the module
   sends through it to learn whether the marker is there. Processors that
   act on relative motion and buttons ignore it. Give each listener its own
@@ -433,7 +441,11 @@ Two settings follow from the larger report. Over USB, set
 two or more contact slots no longer fits the default 16-byte packet, and
 the build fails until it is set. Over Bluetooth, a report with more than
 two slots needs the host to negotiate an ATT MTU above the minimum of 23;
-macOS does, and the module logs a warning when a host does not. Changing
+macOS does. A link that cannot carry the report is refused the lease, so
+it stays in Standard mode, and the module logs a warning. When a backed-up
+input queue delays a finger count's context past the last finger's lift,
+that touch's tap is judged with the count's previous context, and in
+RawTouch mode may click without waiting for confirmation. Changing
 the largest `max-contacts` changes the report map, so Bluetooth hosts
 need a [fresh pairing](#troubleshooting).
 

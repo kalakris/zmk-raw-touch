@@ -10,8 +10,8 @@
         pad-id = <0>;
         max-contacts = <5>;
         tap-click;
-        /* Two- and three-finger touches are gesture context below; keep
-         * their taps. */
+        /* Two-finger touches are gesture context below; keep their
+         * taps. */
         tap-click-while-scrolling;
 
         pad_two: two-fingers {
@@ -64,11 +64,14 @@
                            <&zip_raw_touch_idle_filter_two>;
     };
 
-    /* Three fingers or more: the host's gestures. */
+    /* Three fingers or more: the host's gestures, and nothing without
+     * one. */
     pad_three_listener: pad_three_listener {
         compatible = "zmk,input-listener";
         device = <&pad_three>;
         input-processors = <&zip_raw_touch_scroll>,
+                           <&zip_xy_scaler 0 1>,
+                           <&zip_button_behaviors>,
                            <&zip_raw_touch_idle_filter_three>;
     };
 };

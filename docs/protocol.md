@@ -281,6 +281,15 @@ in a single Write Request: the firmware rejects a write at any nonzero
 offset, which is how the remainder of a long (prepared) write arrives,
 so a padded body has to fit the link's ATT MTU.
 
+Over Bluetooth, a link whose negotiated ATT MTU cannot carry the input
+report (6 + 5 × K + 3 bytes, see [the input report](#input-report)) is
+not leasable: an acquire or renewal on it is rejected with `Value Not
+Allowed`, and the keyboard stays in Standard mode for that host. A K ≤ 2
+keyboard fits the protocol's minimum MTU of 23. A host that negotiates a
+larger MTU should do so before acquiring; an acquire refused before the
+exchange succeeds once the exchange has raised the MTU. USB has no such
+limit.
+
 Invalid USB requests are stalled. BLE rejects a short body or nonzero
 padding with `Invalid Attribute Value Length`, invalid fields with
 `Value Not Allowed`, nonzero offsets with `Invalid Offset`, and writes
@@ -368,8 +377,9 @@ new touch does not overtake an earlier queued all-up report.
 - **BLE:** failed all-up notifications are retried at the head of the
   queue, 8 ms apart, for at most four attempts, except when the host has
   not subscribed (`-EINVAL`); those reports are dropped without retrying.
-  A report longer than the link's ATT MTU allows (3 bytes less than the
-  MTU) is not sent at all, and the firmware logs a warning. A keyboard
+  A link whose ATT MTU is too small for the report is refused the lease
+  ([host lease](#host-lease)), so it receives no reports; the firmware
+  logs a warning. A keyboard
   with K = 2 or less fits the protocol's minimum MTU of 23; larger
   K needs the host to negotiate an MTU of at least 6 + 5 × K + 3 bytes,
   which the firmware's own limit (65 with Zephyr's defaults) allows.

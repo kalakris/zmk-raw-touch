@@ -142,6 +142,14 @@ static void input_ccc_changed(const struct bt_gatt_attr *attr, uint16_t value) {
  * BLE profile, and the command is scoped to that profile's endpoint
  * instance. Writes from a peer that is not a bonded host profile (e.g. a
  * split peripheral's connection) are refused. */
+static bool raw_touch_hog_fits_mtu(struct bt_conn *conn);
+
+/* Is @p body a lease acquire or renewal? */
+static bool raw_touch_hog_is_lease_acquire(const uint8_t *body, uint16_t len) {
+    return len >= 2 && body[0] == ZMK_RAW_TOUCH_CMD_LEASE &&
+           body[1] == ZMK_RAW_TOUCH_LEASE_OP_ACQUIRE;
+}
+
 static ssize_t write_hids_touch_feature_report(struct bt_conn *conn,
                                                const struct bt_gatt_attr *attr, const void *buf,
                                                uint16_t len, uint16_t offset, uint8_t flags) {
@@ -156,6 +164,17 @@ static ssize_t write_hids_touch_feature_report(struct bt_conn *conn,
 
     if (profile < 0) {
         return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+    }
+
+    /* A link whose ATT MTU cannot carry the scan report is not leasable:
+     * a lease there would suppress the firmware's gesture-context motion
+     * while no report could reach the host, so marked finger counts would
+     * do nothing at all. Refusing the acquire leaves the link in Standard
+     * mode. A connection's MTU only grows (one exchange per connection),
+     * so a lease granted here never becomes unsendable later, and a host
+     * that acquires before the exchange succeeds on a renewal after it. */
+    if (raw_touch_hog_is_lease_acquire(buf, len) && !raw_touch_hog_fits_mtu(conn)) {
+        return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
     }
 
     struct zmk_endpoint_instance source = {
@@ -238,10 +257,11 @@ BUILD_ASSERT(MIN(BT_L2CAP_RX_MTU, BT_L2CAP_TX_MTU) >= RAW_TOUCH_HOG_NOTIFY_MTU,
 
 /* The negotiated MTU is the smaller of ours and the host's, and a host that
  * never runs the MTU exchange leaves it at the protocol's minimum of 23:
- * room for a 20-byte report, i.e. two contact slots. A report that does
- * not fit is dropped rather than retried - no retry can make it fit - and
- * the first such drop at each MTU is logged, since nothing else would show
- * why a leasing host receives no scans. */
+ * room for a 20-byte report, i.e. two contact slots. Such a link is refused
+ * the lease (write_hids_touch_feature_report()), and a report that still
+ * does not fit is dropped rather than retried - no retry can make it fit.
+ * The first refusal or drop at each MTU is logged, since nothing else would
+ * show why the host gets no scans. */
 static uint16_t mtu_warned;
 
 static bool raw_touch_hog_fits_mtu(struct bt_conn *conn) {
@@ -253,8 +273,9 @@ static bool raw_touch_hog_fits_mtu(struct bt_conn *conn) {
 
     if (mtu != mtu_warned) {
         mtu_warned = mtu;
-        LOG_WRN("Raw touch reports need an ATT MTU of %d, the link has %d: no reports are sent "
-                "to this host. Lower max-contacts to 2 for hosts that keep the minimum MTU.",
+        LOG_WRN("Raw touch reports need an ATT MTU of %d, the link has %d: this host gets no "
+                "lease and stays in Standard mode. Lower max-contacts to 2 for hosts that keep "
+                "the minimum MTU.",
                 (int)RAW_TOUCH_HOG_NOTIFY_MTU, mtu);
     }
 

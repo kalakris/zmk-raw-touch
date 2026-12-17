@@ -248,6 +248,10 @@ struct raw_touch_pad_data {
          * strength. */
         uint16_t vx, vy;
         uint8_t vz;
+        /* What the mean of the fingers' movement left over: the division's
+         * remainder per axis, carried to the next scan of the same phase so
+         * slow multi-finger motion adds up exactly. */
+        int32_t rem_x, rem_y;
         /* Tap detection: when the touch began, where each contact landed,
          * whether the touch can still be a tap, and which chains were in
          * gesture context (bit c = chain c). */
@@ -698,6 +702,11 @@ static void raw_touch_deliver(const struct raw_touch_pad_config *cfg,
             return;
         }
 
+        /* Known limitation: when this is the all-up scan, the pending
+         * scan's own group has not come back, so a tap at the touch's end
+         * is judged with the chain's last-shown context, and in RawTouch
+         * mode may be emitted instead of parked. Only with a backed-up
+         * input queue. */
         data->pending.active = false;
         raw_touch_finish(cfg, data, &data->pending.scan, data->chain_ctx[data->pending.scan.chain]);
     }
@@ -842,9 +851,23 @@ static void raw_touch_scan_arrived(const struct raw_touch_pad_config *cfg,
         }
     }
 
+    if (n != data->touch.count) {
+        /* A new phase starts its own remainder. */
+        data->touch.rem_x = 0;
+        data->touch.rem_y = 0;
+    }
+
     int movers = __builtin_popcount(both);
-    int32_t mx = movers != 0 ? sum_x / movers : 0;
-    int32_t my = movers != 0 ? sum_y / movers : 0;
+    int32_t mx = 0, my = 0;
+
+    if (movers != 0) {
+        sum_x += data->touch.rem_x;
+        sum_y += data->touch.rem_y;
+        mx = sum_x / movers;
+        my = sum_y / movers;
+        data->touch.rem_x = sum_x - mx * movers;
+        data->touch.rem_y = sum_y - my * movers;
+    }
 
     raw_touch_tap_track(cfg, data, mask, ts);
 
